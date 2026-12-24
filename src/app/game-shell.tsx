@@ -35,6 +35,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import MissionsView from "../components/MissionsView";
+import BattleView, {
+  type BattleRoundState,
+  type FighterScore,
+} from "../components/BattleView";
 import PlayerOnboardingModal, {
   type PlayerProfile,
 } from "../components/PlayerOnboardingModal";
@@ -46,15 +50,28 @@ import {
 } from "../data/factions";
 import type { MapRegionSummary } from "../data/game-types";
 import {
-  advanceMissionProgress,
+  advanceMissionAction,
   countClaimableMissions,
+  countCompletedMissions,
   createMissionProgress,
+  getMissionVariant,
   missionDefinitions,
+  missionSetRewards,
   missionPeriodKeys,
   restoreMissionProgress,
+  type MissionAction,
   type MissionId,
+  type MissionPeriod,
   type MissionProgressState,
 } from "../data/missions";
+import {
+  ammoOptions,
+  resolveCombatHit,
+  weaponOptions,
+  type AmmoTier,
+  type CombatStats,
+  type WeaponTier,
+} from "../data/combat";
 import { getSupabaseClient } from "../lib/supabase";
 
 const SyriaMap = dynamic(() => import("../components/SyriaMap"), {
@@ -71,6 +88,15 @@ type TabId = "map" | "battles" | "companies" | "politics" | "missions";
 type PlayerVote = "yes" | "no";
 type MapRegion = MapRegionSummary & { controllerId: FactionId };
 type ActiveBattle = { regionId: string; attackerFactionId: FactionId };
+const initialBattleRounds: BattleRoundState = {
+  round: 1,
+  attackerPool: 0,
+  defenderPool: 0,
+  attackerWins: 0,
+  defenderWins: 0,
+  defenderDamage: 0,
+  ended: false,
+};
 
 const SAVE_KEY = "war-syria-live-state-v6";
 const SAVE_SCHEMA_VERSION = 6;
@@ -303,179 +329,6 @@ function MapView({
         onRegionsLoaded={onRegionsLoaded}
       />
     </div>
-  );
-}
-
-function BattlesView({
-  health,
-  attacks,
-  damage,
-  enemyHealth,
-  regions,
-  targetRegionId,
-  playerFactionId,
-  activeBattle,
-  factions,
-  damageBonus,
-  onSelectTarget,
-  onAttack,
-}: {
-  health: number;
-  attacks: number;
-  damage: number;
-  enemyHealth: number;
-  regions: MapRegion[];
-  targetRegionId: string;
-  playerFactionId: FactionId;
-  activeBattle: ActiveBattle | null;
-  factions: Faction[];
-  damageBonus: number;
-  onSelectTarget: (regionId: string) => void;
-  onAttack: () => void;
-}) {
-  const healthPercent = health;
-  const enemyPercent = enemyHealth;
-  const canFight = health >= 10 && enemyHealth > 0 && Boolean(targetRegionId);
-  const attackerFactionId =
-    activeBattle?.regionId === targetRegionId
-      ? activeBattle.attackerFactionId
-      : playerFactionId;
-  const attacker = factions.find(
-    (faction) => faction.id === attackerFactionId,
-  );
-  const selectedRegion = regions.find((region) => region.id === targetRegionId);
-
-  return (
-    <>
-      <PageHeading
-        eyebrow="القيادة العسكرية"
-        title="المعارك"
-        description="شارك في المواجهات، وساهم في حماية مناطق النفوذ."
-      />
-      <div className="section-stack">
-        <section className="panel">
-          <div className="panel-heading">
-            <div className="panel-title-wrap">
-              <span className="panel-icon">
-                <Swords size={17} aria-hidden="true" />
-              </span>
-              <div>
-                <h2 className="panel-title">المواجهة الجارية</h2>
-                <p className="panel-subtitle">اختر تحركك في ساحة المعركة</p>
-              </div>
-            </div>
-            <span className="subtle-chip">
-              <span
-                className="status-dot"
-                style={{ background: "#f87171", boxShadow: "none" }}
-              />
-              {enemyHealth > 0 ? "نشطة" : "انتهت"}
-            </span>
-          </div>
-          <div className="panel-body">
-            <div className="battle-card">
-              <div className="battle-scene">
-                <span className="scene-label">
-                  <Crosshair size={13} aria-hidden="true" />
-                  {activeBattle?.regionId === targetRegionId
-                    ? "انتفاضة نشطة"
-                    : "جبهة متحركة"}
-                </span>
-                <h3 className="scene-title">
-                  {selectedRegion?.name ?? "اختر ناحية"}
-                </h3>
-                <p className="scene-caption">
-                  {attacker?.name ?? "قواتك"} · كل هجوم يستهلك 10 صحة ويلحق{" "}
-                  {damageBonus ? `${damageBonus}% ضرراً إضافياً` : "ضرراً"}.
-                </p>
-              </div>
-              <div className="battle-info">
-                <label className="battle-target-field">
-                  <span>هدف المعركة · ADM3</span>
-                  <select
-                    value={targetRegionId}
-                    onChange={(event) => onSelectTarget(event.target.value)}
-                    disabled={regions.length === 0}
-                  >
-                    {regions.map((region) => (
-                      <option key={region.id} value={region.id}>
-                        {region.name} · {region.controllerId === attackerFactionId
-                          ? "حليف"
-                          : factions.find(
-                              (faction) => faction.id === region.controllerId,
-                            )?.name ?? "محايد"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="opponent-row">
-                  <div>
-                    <h3 className="opponent-name">قوات الخصم</h3>
-                    <p className="opponent-status">
-                      {enemyHealth > 0 ? "تحت الاشتباك" : "تم حسم المواجهة"}
-                    </p>
-                  </div>
-                  <span className="enemy-avatar">
-                    <Shield size={20} aria-hidden="true" />
-                  </span>
-                </div>
-                <div className="meter-block">
-                  <div className="progress-label">
-                    <span>صحتك</span>
-                    <span>{health}/100</span>
-                  </div>
-                  <div className="meter-track">
-                    <div
-                      className="meter-fill"
-                      style={{ width: `${healthPercent}%` }}
-                    />
-                  </div>
-                </div>
-                <div className="meter-block">
-                  <div className="progress-label">
-                    <span>قوة الخصم</span>
-                    <span>{enemyHealth}/100</span>
-                  </div>
-                  <div className="meter-track">
-                    <div
-                      className="meter-fill enemy"
-                      style={{ width: `${enemyPercent}%` }}
-                    />
-                  </div>
-                </div>
-                <button
-                  className="action-button battle-button"
-                  type="button"
-                  onClick={onAttack}
-                  disabled={!canFight}
-                >
-                  <Swords size={15} aria-hidden="true" />
-                  {enemyHealth === 0
-                    ? "انتهت المعركة"
-                    : health < 10
-                      ? "صحة غير كافية"
-                      : "اشتبك الآن · 10 صحة"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-        <div className="stat-strip">
-          <div className="mini-stat">
-            <p className="mini-stat-label">إجمالي الضرر</p>
-            <p className="mini-stat-value accent">{damage.toLocaleString("ar")}</p>
-          </div>
-          <div className="mini-stat">
-            <p className="mini-stat-label">الهجمات</p>
-            <p className="mini-stat-value">{attacks.toLocaleString("ar")}</p>
-          </div>
-          <div className="mini-stat">
-            <p className="mini-stat-label">المعنويات</p>
-            <p className="mini-stat-value">مستقرة</p>
-          </div>
-        </div>
-      </div>
-    </>
   );
 }
 
@@ -1132,6 +985,9 @@ export default function GameShell() {
   const [energy, setEnergy] = useState(30);
   const [entrepreneurship, setEntrepreneurship] = useState(30);
   const [coins, setCoins] = useState(250);
+  const [gold, setGold] = useState(0);
+  const [cases, setCases] = useState(1);
+  const [goldenCases, setGoldenCases] = useState(0);
   const [politicalPoints, setPoliticalPoints] = useState(0);
   const [attacks, setAttacks] = useState(0);
   const [damage, setDamage] = useState(0);
@@ -1142,9 +998,54 @@ export default function GameShell() {
   const missionProgressRef = useRef<MissionProgressState | null>(null);
   const xpRef = useRef(0);
   const [enemyHealth, setEnemyHealth] = useState(100);
+  const [battleState, setBattleState] =
+    useState<BattleRoundState>(initialBattleRounds);
+  const battleStateRef = useRef(initialBattleRounds);
+  const [battleFeedback, setBattleFeedback] = useState("");
+  const [isUprisingBattle, setIsUprisingBattle] = useState(false);
+  const [fighterScores, setFighterScores] = useState<{
+    attackers: FighterScore[];
+    defenders: FighterScore[];
+  }>({ attackers: [], defenders: [] });
+  const [bunkerLevel, setBunkerLevel] = useState(0);
+  const [factionChatOpen, setFactionChatOpen] = useState(false);
+  const [precision, setPrecision] = useState(100);
+  const [critChance, setCritChance] = useState(10);
+  const [critDamage, setCritDamage] = useState(50);
+  const [armor, setArmor] = useState(0);
+  const [dodge, setDodge] = useState(0);
+  const [resistanceBar, setResistanceBar] = useState(50);
   const [laws, setLaws] = useState(initialLaws);
   const [playerVotes, setPlayerVotes] = useState<Record<string, PlayerVote>>(
     {},
+  );
+  const recordMissionAction = useCallback(
+    (action: MissionAction, amount = 1) => {
+      const now = Date.now();
+      const currentLevel = Math.floor(xpRef.current / XP_PER_LEVEL) + 1;
+      const nextState = advanceMissionAction(
+        missionProgressRef.current,
+        action,
+        amount,
+        now,
+        currentLevel,
+      );
+      missionProgressRef.current = nextState;
+      setMissionState(nextState);
+      const supabase = getSupabaseClient();
+      if (!supabase || playerProfile?.provider !== "google") return;
+      void supabase
+        .rpc("record_mission_action", {
+          p_action: action.replace(/-/g, "_"),
+          p_amount: Math.max(1, Math.round(amount)),
+        })
+        .then(({ error }) => {
+          if (!error) return;
+          console.error("Supabase mission progress update failed", error);
+          setToast(`تعذر حفظ تقدم المهمة: ${error.message}`);
+        });
+    },
+    [playerProfile?.provider],
   );
 
   function synchronizeElection(data: unknown) {
@@ -1301,13 +1202,19 @@ export default function GameShell() {
               regionId: battle.region_id,
               attackerFactionId: battle.attacker_faction_id,
             });
-            const goal =
-              typeof battle.goal_damage === "number" ? battle.goal_damage : 100;
-            const current =
-              typeof battle.current_damage === "number"
-                ? battle.current_damage
-                : 0;
-            setEnemyHealth(Math.max(0, goal - current));
+            const synced = {
+              round: typeof battle.round_number === "number" ? battle.round_number : 1,
+              attackerPool: typeof battle.attacker_pool === "number" ? battle.attacker_pool : 0,
+              defenderPool: typeof battle.defender_pool === "number" ? battle.defender_pool : 0,
+              attackerWins: typeof battle.attacker_round_wins === "number" ? battle.attacker_round_wins : 0,
+              defenderWins: typeof battle.defender_round_wins === "number" ? battle.defender_round_wins : 0,
+              defenderDamage: typeof battle.defender_damage === "number" ? battle.defender_damage : 0,
+              ended: false,
+            };
+            battleStateRef.current = synced;
+            setBattleState(synced);
+            setIsUprisingBattle(battle.is_uprising === true);
+            setEnemyHealth(Math.max(0, 300 - synced.attackerPool));
           } else if (battle.status !== "active") {
             setActiveBattle(null);
             if (battle.status === "won") setEnemyHealth(0);
@@ -1401,7 +1308,7 @@ export default function GameShell() {
     let active = true;
     void supabase
       .from("battles")
-      .select("region_id,attacker_faction_id,current_damage,goal_damage")
+      .select("region_id,attacker_faction_id,round_number,attacker_pool,defender_pool,attacker_round_wins,defender_round_wins,defender_damage,is_uprising")
       .eq("status", "active")
       .eq("attacker_faction_id", playerFactionId)
       .order("created_at", { ascending: false })
@@ -1420,7 +1327,19 @@ export default function GameShell() {
           regionId: data.region_id,
           attackerFactionId: data.attacker_faction_id,
         });
-        setEnemyHealth(Math.max(0, data.goal_damage - data.current_damage));
+        const synced = {
+          round: data.round_number,
+          attackerPool: data.attacker_pool,
+          defenderPool: data.defender_pool,
+          attackerWins: data.attacker_round_wins,
+          defenderWins: data.defender_round_wins,
+          defenderDamage: data.defender_damage,
+          ended: false,
+        };
+        battleStateRef.current = synced;
+        setBattleState(synced);
+        setIsUprisingBattle(data.is_uprising);
+        setEnemyHealth(Math.max(0, 300 - data.attacker_pool));
       });
     return () => {
       active = false;
@@ -1435,7 +1354,7 @@ export default function GameShell() {
     void supabase
       .from("profiles")
       .select(
-        "username,faction_id,health,max_health,energy,max_energy,entrepreneurship,max_entrepreneurship,coins,political_points,xp,attack_skill",
+        "username,faction_id,health,max_health,energy,max_energy,entrepreneurship,max_entrepreneurship,coins,gold,cases,golden_cases,political_points,xp,attack_skill,precision,crit_chance,crit_damage,armor,dodge,bunker_level,resistance",
       )
       .maybeSingle()
       .then(({ data, error }) => {
@@ -1456,10 +1375,22 @@ export default function GameShell() {
         setEnergy(data.energy);
         setEntrepreneurship(data.entrepreneurship);
         setCoins(data.coins);
+        if (typeof data.gold === "number") setGold(data.gold);
+        if (typeof data.cases === "number") setCases(data.cases);
+        if (typeof data.golden_cases === "number") {
+          setGoldenCases(data.golden_cases);
+        }
         setPoliticalPoints(data.political_points);
         setXp(data.xp);
         xpRef.current = data.xp;
         setSkillUpgrades(data.attack_skill);
+        setPrecision(data.precision);
+        setCritChance(data.crit_chance);
+        setCritDamage(data.crit_damage);
+        setArmor(data.armor);
+        setDodge(data.dodge);
+        setBunkerLevel(data.bunker_level);
+        setResistanceBar(data.resistance);
       });
     return () => {
       active = false;
@@ -1499,19 +1430,79 @@ export default function GameShell() {
           ({ id }) => id === entry.mission_id,
         );
         if (!mission) continue;
-        next.progress[mission.id] = Math.min(
-          mission.target,
-          Math.max(0, entry.progress),
-        );
+        if (
+          typeof entry.variant === "number" &&
+          Number.isInteger(entry.variant) &&
+          entry.variant >= 0 &&
+          entry.variant <= mission.variants.length
+        ) {
+          next.variants[mission.id] = entry.variant;
+        }
+        next.progress[mission.id] = Math.max(0, entry.progress);
         next.claimed[mission.id] = entry.claimed;
       }
       missionProgressRef.current = next;
       setMissionState(next);
+      void supabase.rpc("get_user_mission_boards").then(({ data: boards, error: boardError }) => {
+        if (!active) return;
+        if (boardError) {
+          console.error("Supabase mission board sync failed", boardError);
+          setToast(`تعذر تحميل إعدادات لوحة المهام: ${boardError.message}`);
+          return;
+        }
+        if (!Array.isArray(boards)) {
+          setToast("استجابة إعدادات لوحة المهام من الخادم غير مكتملة");
+          return;
+        }
+        const synchronized = restoreMissionProgress(
+          missionProgressRef.current,
+          Date.now(),
+          Math.floor(xpRef.current / XP_PER_LEVEL) + 1,
+        );
+        for (const board of boards) {
+          if (!isRecord(board) || typeof board.cadence !== "string") continue;
+          const period = board.cadence as MissionPeriod;
+          if (!["daily", "weekly", "monthly"].includes(period)) continue;
+          if (typeof board.rerolls_used === "number") {
+            synchronized.rerolls[period] = board.rerolls_used;
+          }
+          if (typeof board.bonus_claimed === "boolean") {
+            synchronized.bonusClaimed[period] = board.bonus_claimed;
+          }
+          if (isRecord(board.variants)) {
+            for (const mission of missionDefinitions) {
+              const variant = board.variants[mission.id];
+              if (
+                mission.period === period &&
+                typeof variant === "number" &&
+                Number.isInteger(variant) &&
+                variant >= 0 &&
+                variant <= mission.variants.length
+              ) {
+                synchronized.variants[mission.id] = variant;
+              }
+            }
+          }
+        }
+        missionProgressRef.current = synchronized;
+        setMissionState(synchronized);
+      });
     });
     return () => {
       active = false;
     };
   }, [googleAuthenticated, playerProfile?.provider, playerProfile?.username, xp]);
+
+  useEffect(() => {
+    if (!googleAuthenticated || playerProfile?.provider !== "google") return;
+    recordMissionAction("login", 1);
+  }, [
+    googleAuthenticated,
+    playerProfile?.provider,
+    playerProfile?.username,
+    missionState?.periodKeys.daily,
+    recordMissionAction,
+  ]);
 
   useEffect(() => {
     if (!googleAuthenticated) return;
@@ -1605,6 +1596,64 @@ export default function GameShell() {
               ) {
                 setCoins(parsed.coins);
               }
+              if (typeof parsed.gold === "number" && parsed.gold >= 0) {
+                setGold(parsed.gold);
+              }
+              if (typeof parsed.cases === "number" && parsed.cases >= 0) {
+                setCases(parsed.cases);
+              }
+              if (
+                typeof parsed.goldenCases === "number" &&
+                parsed.goldenCases >= 0
+              ) {
+                setGoldenCases(parsed.goldenCases);
+              }
+              if (
+                typeof parsed.bunkerLevel === "number" &&
+                Number.isSafeInteger(parsed.bunkerLevel) &&
+                parsed.bunkerLevel >= 0
+              ) {
+                setBunkerLevel(Math.min(4, parsed.bunkerLevel));
+              }
+              if (isRecord(parsed.battleState)) {
+                const value = parsed.battleState;
+                const roundValues = [
+                  value.round,
+                  value.attackerPool,
+                  value.defenderPool,
+                  value.attackerWins,
+                  value.defenderWins,
+                  value.defenderDamage,
+                ];
+                if (
+                  roundValues.every(
+                    (entry) =>
+                      typeof entry === "number" &&
+                      Number.isSafeInteger(entry) &&
+                      entry >= 0,
+                  ) &&
+                  typeof value.ended === "boolean"
+                ) {
+                  setBattleState({
+                    round: Math.min(3, Math.max(1, value.round as number)),
+                    attackerPool: Math.min(300, value.attackerPool as number),
+                    defenderPool: Math.min(300, value.defenderPool as number),
+                    attackerWins: Math.min(2, value.attackerWins as number),
+                    defenderWins: Math.min(2, value.defenderWins as number),
+                    defenderDamage: value.defenderDamage as number,
+                    ended: value.ended,
+                  });
+                  battleStateRef.current = {
+                    round: Math.min(3, Math.max(1, value.round as number)),
+                    attackerPool: Math.min(300, value.attackerPool as number),
+                    defenderPool: Math.min(300, value.defenderPool as number),
+                    attackerWins: Math.min(2, value.attackerWins as number),
+                    defenderWins: Math.min(2, value.defenderWins as number),
+                    defenderDamage: value.defenderDamage as number,
+                    ended: value.ended,
+                  };
+                }
+              }
               if (
                 typeof parsed.skillUpgrades === "number" &&
                 Number.isSafeInteger(parsed.skillUpgrades) &&
@@ -1683,6 +1732,7 @@ export default function GameShell() {
           );
         missionProgressRef.current = initialMissionState;
         setMissionState(initialMissionState);
+        recordMissionAction("login", 1);
         setNextElectionAt(
           (current) => current || fallbackElectionAt,
         );
@@ -1690,7 +1740,7 @@ export default function GameShell() {
       }
     }, 0);
     return () => window.clearTimeout(timeout);
-  }, [cycleDurationMonths]);
+  }, [cycleDurationMonths, recordMissionAction]);
 
   useEffect(() => {
     if (!storageReady || !nextElectionAt || !missionState) return;
@@ -1711,7 +1761,12 @@ export default function GameShell() {
           nextElectionAt,
           xp,
           coins,
+          gold,
+          cases,
+          goldenCases,
           skillUpgrades,
+          bunkerLevel,
+          battleState,
           missionProgress: missionState,
         }),
       );
@@ -1732,7 +1787,12 @@ export default function GameShell() {
     nextElectionAt,
     xp,
     coins,
+    gold,
+    cases,
+    goldenCases,
     skillUpgrades,
+    bunkerLevel,
+    battleState,
     missionState,
   ]);
 
@@ -1783,29 +1843,202 @@ export default function GameShell() {
   const xpWithinLevel = xp % XP_PER_LEVEL;
   const xpPercent = (xpWithinLevel / XP_PER_LEVEL) * 100;
   const claimableMissionCount = countClaimableMissions(missionState);
-
-  function recordMissionProgress(missionId: MissionId, amount: number) {
-    const now = Date.now();
-    const currentLevel = Math.floor(xpRef.current / XP_PER_LEVEL) + 1;
-    const nextState = advanceMissionProgress(
-      missionProgressRef.current,
-      missionId,
-      amount,
-      now,
-      currentLevel,
+  const battleRegion = regionsWithControl.find(
+    (region) => region.id === targetRegionId,
+  );
+  const defenderFactionId = battleRegion?.controllerId ?? INITIAL_CONTROL_FACTION_ID;
+  const isConnectedToCapital = (() => {
+    const capitals = regionsWithControl.filter(
+      (region) =>
+        region.controllerId === defenderFactionId &&
+        /دمشق|damascus/i.test(region.name),
     );
-    missionProgressRef.current = nextState;
-    setMissionState(nextState);
+    if (!capitals.length || !battleRegion) return true;
+    const reachable = new Set<string>();
+    const pending = capitals.map((region) => region.id);
+    while (pending.length) {
+      const currentId = pending.pop();
+      if (!currentId || reachable.has(currentId)) continue;
+      reachable.add(currentId);
+      const current = regionsWithControl.find(({ id }) => id === currentId);
+      for (const neighborId of current?.neighbors ?? []) {
+        const neighbor = regionsWithControl.find(({ id }) => id === neighborId);
+        if (
+          neighbor?.controllerId === defenderFactionId &&
+          !reachable.has(neighborId)
+        ) {
+          pending.push(neighborId);
+        }
+      }
+    }
+    return reachable.has(battleRegion.id);
+  })();
+  const supplyPenalty = isConnectedToCapital ? 0 : 25;
+  const resistanceBonus = isUprisingBattle
+    ? Math.min(30, Math.round((resistanceBar / 100) * 30))
+    : 0;
+  const bunkerBonus = Math.min(25, 5 + bunkerLevel * 5);
+  const battleAttackerFactionId =
+    activeBattle?.regionId === targetRegionId
+      ? activeBattle.attackerFactionId
+      : playerFactionId;
+  const patrioticBonus =
+    battleAttackerFactionId === playerFactionId ? 20 : 0;
+  const combatStats: CombatStats = {
+    skill: 14 + skillUpgrades * 2,
+    weaponAttack: 0,
+    precision,
+    critChance,
+    critDamage,
+    armor,
+    dodge,
+    rankMultiplier: 1 + Math.floor(xp / 5000) * 0.1,
+    battleBonus:
+      damageBonus +
+      patrioticBonus +
+      resistanceBonus +
+      bunkerBonus -
+      supplyPenalty,
+  };
+
+  function advanceBattlePool(side: "attacker" | "defender", amount: number) {
+    if (battleStateRef.current.ended || !activeBattle) return;
+    const next = { ...battleStateRef.current };
+    if (side === "attacker") {
+      next.attackerPool = Math.min(300, next.attackerPool + amount);
+    } else {
+      next.defenderPool = Math.min(300, next.defenderPool + amount);
+      next.defenderDamage += amount;
+      const defenderName =
+        factionsById.get(defenderFactionId)?.name ?? "قوات الدفاع";
+      setFighterScores((current) => ({
+        ...current,
+        defenders: [
+          {
+            name: defenderName,
+            factionId: defenderFactionId,
+            damage: (current.defenders[0]?.damage ?? 0) + amount,
+          },
+        ],
+      }));
+    }
+    const attackerWonRound = next.attackerPool >= 300;
+    const defenderWonRound = next.defenderPool >= 300;
+    if (attackerWonRound || defenderWonRound) {
+      if (attackerWonRound) {
+        next.attackerWins += 1;
+        recordMissionAction("round-win", 1);
+      } else {
+        next.defenderWins += 1;
+      }
+      next.attackerPool = 0;
+      next.defenderPool = 0;
+      next.round = Math.min(3, next.round + 1);
+      if (next.attackerWins >= 2 || next.defenderWins >= 2) {
+        next.ended = true;
+      }
+    }
+    battleStateRef.current = next;
+    setBattleState(next);
+    setEnemyHealth(Math.max(0, 300 - next.attackerPool));
+    if (!next.ended) return;
+    setActiveBattle(null);
+    if (next.attackerWins >= 2) {
+      const attackerId = activeBattle.attackerFactionId;
+      setRegionControl((current) => ({ ...current, [targetRegionId]: attackerId }));
+      recordMissionAction("capture", 1);
+      setFlashRegionId(targetRegionId);
+      setFlashToken((current) => current + 1);
+      const regionName = battleRegion?.name ?? "الناحية";
+      const factionName = factionsById.get(attackerId)?.name ?? "قواتك";
+      setToast(`حُسمت جولتان وتمت السيطرة على ${regionName} لصالح ${factionName}`);
+    } else {
+      setToast("فاز المدافع بالجولتين، وبقيت السيطرة على الناحية كما هي");
+    }
   }
 
-  async function attack() {
-    if (health < 10 || enemyHealth <= 0 || !targetRegionId) return;
+  function synchronizeBattleResult(data: Record<string, unknown>) {
+    const numericValues = [
+      data.round_number,
+      data.attacker_pool,
+      data.defender_pool,
+      data.attacker_round_wins,
+      data.defender_round_wins,
+      data.defender_damage,
+    ];
+    if (
+      numericValues.some(
+        (value) => typeof value !== "number" || !Number.isFinite(value),
+      ) ||
+      typeof data.status !== "string"
+    ) {
+      return null;
+    }
+    const next: BattleRoundState = {
+      round: Math.min(3, Math.max(1, data.round_number as number)),
+      attackerPool: Math.min(300, Math.max(0, data.attacker_pool as number)),
+      defenderPool: Math.min(300, Math.max(0, data.defender_pool as number)),
+      attackerWins: Math.min(2, Math.max(0, data.attacker_round_wins as number)),
+      defenderWins: Math.min(2, Math.max(0, data.defender_round_wins as number)),
+      defenderDamage: Math.max(0, data.defender_damage as number),
+      ended: data.status !== "active",
+    };
+    battleStateRef.current = next;
+    setBattleState(next);
+    setEnemyHealth(Math.max(0, 300 - next.attackerPool));
+    if (typeof data.health === "number") setHealth(data.health);
+    if (typeof data.coins === "number") setCoins(data.coins);
+    if (typeof data.cases === "number") setCases(data.cases);
+    if (next.ended) setActiveBattle(null);
+    return next;
+  }
 
+  async function defenderTick() {
+    const supabase = getSupabaseClient();
+    if (supabase && playerProfile?.provider === "google" && activeBattle) {
+      try {
+        const { data, error } = await supabase.rpc("execute_battle_action", {
+          p_region_id: targetRegionId,
+          p_weapon_tier: "standard",
+          p_ammo_tier: "none",
+          p_hits: 0,
+          p_supply_penalty: supplyPenalty,
+        });
+        if (error) {
+          console.error("Supabase battle tick failed", error);
+          setToast(`تعذر تحديث جبهة المعركة: ${error.message}`);
+          return;
+        }
+        if (!isRecord(data) || !synchronizeBattleResult(data)) {
+          setToast("استجابة تحديث جبهة المعركة من الخادم غير مكتملة");
+          return;
+        }
+        if (data.status === "cancelled") {
+          setToast("حسم المدافع جولتين وانتهت المعركة");
+        }
+      } catch (error) {
+        setToast(
+          error instanceof Error
+            ? `تعذر تحديث جبهة المعركة: ${error.message}`
+            : "تعذر تحديث جبهة المعركة بسبب خطأ في الاتصال",
+        );
+      }
+      return;
+    }
+    advanceBattlePool("defender", 12);
+  }
+
+  async function attack(weapon: WeaponTier, ammo: AmmoTier, hits: 1 | 5) {
+    if (!activeBattle || battleState.ended || !targetRegionId) return;
     const supabase = getSupabaseClient();
     if (supabase && playerProfile?.provider === "google") {
       try {
-        const { data, error } = await supabase.rpc("execute_battle_hit", {
+        const { data, error } = await supabase.rpc("execute_battle_action", {
           p_region_id: targetRegionId,
+          p_weapon_tier: weapon,
+          p_ammo_tier: ammo,
+          p_hits: hits,
+          p_supply_penalty: supplyPenalty,
         });
         if (error) {
           setToast(`تعذر تنفيذ الهجوم: ${error.message}`);
@@ -1813,42 +2046,89 @@ export default function GameShell() {
         }
         if (
           !isRecord(data) ||
-          typeof data.damage !== "number" ||
-          typeof data.current_damage !== "number" ||
-          typeof data.goal_damage !== "number"
+          !Array.isArray(data.hits) ||
+          typeof data.damage !== "number"
         ) {
           setToast("استجابة الهجوم من الخادم غير مكتملة");
           return;
         }
-        const hit = data.damage;
-        setHealth(
-          typeof data.health === "number" ? data.health : health - 10,
+        const totalDamage = data.damage;
+        const next = synchronizeBattleResult(data);
+        if (!next) {
+          setToast("بيانات جولة المعركة من الخادم غير مكتملة");
+          return;
+        }
+        const resolvedHits = data.hits.flatMap((hit) =>
+          isRecord(hit) &&
+          typeof hit.kind === "string" &&
+          typeof hit.damage === "number"
+            ? [{ kind: hit.kind, damage: hit.damage }]
+            : [],
         );
-        setEnemyHealth(
-          Math.max(0, data.goal_damage - data.current_damage),
+        const defenderDamageDelta = Math.max(
+          0,
+          next.defenderDamage - battleState.defenderDamage,
         );
-        setDamage((current) => current + hit);
-        setAttacks((current) => current + 1);
-        recordMissionProgress("daily-battles", 1);
-        recordMissionProgress("weekly-damage", hit);
+        if (defenderDamageDelta > 0) {
+          const defenderName =
+            factionsById.get(defenderFactionId)?.name ?? "قوات الدفاع";
+          setFighterScores((current) => ({
+            ...current,
+            defenders: [
+              {
+                name: defenderName,
+                factionId: defenderFactionId,
+                damage:
+                  (current.defenders[0]?.damage ?? 0) + defenderDamageDelta,
+              },
+            ],
+          }));
+        }
+        const hitText: Record<string, string> = {
+          critical: "ضربة حاسمة!",
+          hit: "إصابة",
+          miss: "مخطئ",
+          dodge: "تفادي!",
+        };
+        for (const hit of resolvedHits) {
+          setAttacks((count) => count + 1);
+          recordMissionAction("battle-hit", 1);
+          if (ammo !== "none") recordMissionAction("ammo", 1);
+          if (hit.damage > 0) {
+            recordMissionAction("battle-damage", hit.damage);
+          }
+          setBattleFeedback(
+            `${hitText[hit.kind] ?? "إصابة"} ${hit.damage.toLocaleString("ar")} ضرر`,
+          );
+        }
+        setDamage((count) => count + totalDamage);
+        setFighterScores((current) => ({
+          ...current,
+          attackers: [
+            {
+              name: playerProfile.username,
+              factionId: activeBattle.attackerFactionId,
+              damage:
+                (current.attackers.find(
+                  (fighter) => fighter.name === playerProfile.username,
+                )?.damage ?? 0) + totalDamage,
+            },
+          ],
+        }));
+        if (next.attackerWins > battleState.attackerWins) {
+          recordMissionAction("round-win", next.attackerWins - battleState.attackerWins);
+        }
         if (data.captured === true) {
-          const capturedFaction =
-            typeof data.attacker_faction_id === "string"
-              ? data.attacker_faction_id
-              : playerFactionId;
           setRegionControl((current) => ({
             ...current,
-            [targetRegionId]: capturedFaction,
+            [targetRegionId]: activeBattle.attackerFactionId,
           }));
+          recordMissionAction("capture", 1);
           setFlashRegionId(targetRegionId);
           setFlashToken((current) => current + 1);
-          const regionName =
-            regions.find((region) => region.id === targetRegionId)?.name ??
-            "الناحية";
-          const factionName =
-            factionsById.get(capturedFaction)?.name ?? "قواتك";
-          setToast(`تمت السيطرة على ${regionName} لصالح ${factionName}`);
-          setActiveBattle(null);
+          setToast(`تمت السيطرة على ${battleRegion?.name ?? "الناحية"}`);
+        } else if (data.status === "cancelled") {
+          setToast("فاز المدافع بالجولتين، وبقيت السيطرة كما هي");
         }
       } catch (error) {
         setToast(
@@ -1859,47 +2139,214 @@ export default function GameShell() {
       }
       return;
     }
-
-    const baseHit = 14 + (attacks % 4) * 5;
-    const hit = Math.min(
-      enemyHealth,
-      Math.round(baseHit * (1 + damageBonus / 100)),
-    );
-    setHealth((current) => current - 10);
-    setEnemyHealth((current) => Math.max(0, current - hit));
-    setDamage((current) => current + hit);
-    setAttacks((current) => current + 1);
-    recordMissionProgress("daily-battles", 1);
-    recordMissionProgress("weekly-damage", hit);
-    if (enemyHealth - hit <= 0) {
-      const attackerFactionId =
-        activeBattle?.regionId === targetRegionId
-          ? activeBattle.attackerFactionId
-          : playerFactionId;
-      const previousFactionId =
-        regionControl[targetRegionId] ?? INITIAL_CONTROL_FACTION_ID;
-      const wasCaptured = previousFactionId !== attackerFactionId;
-      if (wasCaptured) {
-        setRegionControl((current) => ({
-          ...current,
-          [targetRegionId]: attackerFactionId,
-        }));
-        recordMissionProgress("weekly-capture", 1);
-      }
-      setFlashRegionId(targetRegionId);
-      setFlashToken((current) => current + 1);
-      const regionName =
-        regions.find((region) => region.id === targetRegionId)?.name ??
-        "الناحية";
-      const factionName =
-        factionsById.get(attackerFactionId)?.name ?? "قواتك";
-      setToast(
-        wasCaptured
-          ? `تمت السيطرة على ${regionName} لصالح ${factionName}`
-          : `تم صد الهجوم عن ${regionName}`,
+    const weaponCost = weaponOptions[weapon].cost;
+    const ammoCost = ammoOptions[ammo].cost;
+    const eventText: Record<string, string> = {
+      critical: "ضربة حاسمة!",
+      hit: "إصابة",
+      miss: "مخطئ",
+      dodge: "تفادي!",
+    };
+    let remainingHealth = health;
+    let remainingCoins = coins;
+    const feedback: string[] = [];
+    for (let index = 0; index < hits; index += 1) {
+      if (remainingCoins < weaponCost + ammoCost) break;
+      const hit = resolveCombatHit(
+        { ...combatStats, weaponAttack: weaponOptions[weapon].bonus },
+        ammo,
       );
-      setActiveBattle(null);
+      if (remainingHealth < hit.healthCost) break;
+      remainingHealth -= hit.healthCost;
+      remainingCoins -= weaponCost + ammoCost;
+      setAttacks((count) => count + 1);
+      recordMissionAction("battle-hit", 1);
+      if (ammo !== "none") recordMissionAction("ammo", 1);
+      if (hit.damage > 0) {
+        setDamage((count) => count + hit.damage);
+        setFighterScores((current) => ({
+          ...current,
+          attackers: [
+            {
+              name: playerProfile?.username ?? "المقاتل",
+              factionId:
+                activeBattle.attackerFactionId,
+              damage:
+                (current.attackers.find(
+                  (fighter) =>
+                    fighter.name === (playerProfile?.username ?? "المقاتل"),
+                )?.damage ?? 0) + hit.damage,
+            },
+          ],
+        }));
+        recordMissionAction("battle-damage", hit.damage);
+        advanceBattlePool("attacker", hit.damage);
+        if (Math.random() < 0.05) {
+          setCases((count) => count + 1);
+          setToast("غنيمة! حصلت على صندوق من المعركة");
+        }
+      }
+      feedback.push(`${eventText[hit.kind]} ${hit.damage} ضرر`);
+      if (battleStateRef.current.ended) break;
     }
+    setHealth(remainingHealth);
+    setCoins(remainingCoins);
+    if (feedback.length) setBattleFeedback(feedback.join(" · "));
+  }
+
+  async function healWithFood() {
+    if (health >= 100) return;
+    if (coins < 20) {
+      setToast("تحتاج إلى 20 عملة لشراء الطعام العلاجي");
+      return;
+    }
+    const supabase = getSupabaseClient();
+    if (supabase && playerProfile?.provider === "google") {
+      try {
+        const { data, error } = await supabase.rpc("use_food");
+        if (error) {
+          setToast(`تعذر استخدام الطعام: ${error.message}`);
+          return;
+        }
+        if (
+          !isRecord(data) ||
+          typeof data.health !== "number" ||
+          typeof data.coins !== "number"
+        ) {
+          setToast("استجابة العلاج من الخادم غير مكتملة");
+          return;
+        }
+        setHealth(data.health);
+        setCoins(data.coins);
+        recordMissionAction("heal", 1);
+        setBattleFeedback(`استعدت ${Math.min(45, data.health - health)} صحة بالطعام`);
+      } catch (error) {
+        setToast(
+          error instanceof Error
+            ? `تعذر استخدام الطعام: ${error.message}`
+            : "تعذر استخدام الطعام بسبب خطأ في الاتصال",
+        );
+      }
+      return;
+    }
+    const restored = Math.min(45, 100 - health);
+    setCoins((current) => current - 20);
+    setHealth((current) => Math.min(100, current + restored));
+    recordMissionAction("heal", 1);
+    setBattleFeedback(`استعدت ${restored} صحة بالطعام`);
+  }
+
+  async function supportBunker() {
+    if (bunkerLevel >= 4) {
+      setToast("وصلت التحصينات إلى أقصى مستوى");
+      return;
+    }
+    if (coins < 100) {
+      setToast("تحتاج إلى 100 عملة لدعم القاعدة أو الملجأ");
+      return;
+    }
+    const supabase = getSupabaseClient();
+    if (supabase && playerProfile?.provider === "google") {
+      try {
+        const { data, error } = await supabase.rpc("support_bunker");
+        if (error) {
+          setToast(`تعذر دعم التحصينات: ${error.message}`);
+          return;
+        }
+        if (
+          !isRecord(data) ||
+          typeof data.coins !== "number" ||
+          typeof data.bunker_level !== "number"
+        ) {
+          setToast("استجابة دعم التحصينات من الخادم غير مكتملة");
+          return;
+        }
+        setCoins(data.coins);
+        setBunkerLevel(data.bunker_level);
+        recordMissionAction("bunker", 1);
+        setToast("تم دعم التحصينات العسكرية وزيادة مكافأة القاعدة");
+      } catch (error) {
+        setToast(
+          error instanceof Error
+            ? `تعذر دعم التحصينات: ${error.message}`
+            : "تعذر دعم التحصينات بسبب خطأ في الاتصال",
+        );
+      }
+      return;
+    }
+    setCoins((current) => current - 100);
+    setBunkerLevel((current) => Math.min(4, current + 1));
+    recordMissionAction("bunker", 1);
+    setToast("تم دعم التحصينات العسكرية وزيادة مكافأة القاعدة");
+  }
+
+  async function openLootCase() {
+    const useGolden = goldenCases > 0;
+    if (!useGolden && cases < 1) {
+      setToast("لا تملك صندوقاً. قاتل للحصول على فرصة غنيمة أو استلم مكافآت المهام");
+      return;
+    }
+    const supabase = getSupabaseClient();
+    if (supabase && playerProfile?.provider === "google") {
+      try {
+        const { data, error } = await supabase.rpc("open_player_case", {
+          p_golden: useGolden,
+        });
+        if (error) {
+          setToast(`تعذر فتح الصندوق: ${error.message}`);
+          return;
+        }
+        if (
+          !isRecord(data) ||
+          typeof data.coins !== "number" ||
+          typeof data.gold !== "number" ||
+          typeof data.cases !== "number" ||
+          typeof data.golden_cases !== "number" ||
+          typeof data.xp !== "number"
+        ) {
+          setToast("استجابة الصندوق من الخادم غير مكتملة");
+          return;
+        }
+        setCoins(data.coins);
+        setGold(data.gold);
+        setCases(data.cases);
+        setGoldenCases(data.golden_cases);
+        setXp(data.xp);
+        xpRef.current = data.xp;
+        recordMissionAction("case", 1);
+        setToast(
+          useGolden
+            ? "فتحت صندوقاً ذهبياً واستلمت مكافأته"
+            : `فتحت صندوقاً وحصلت على ${data.earned_coins} عملة`,
+        );
+      } catch (error) {
+        setToast(
+          error instanceof Error
+            ? `تعذر فتح الصندوق: ${error.message}`
+            : "تعذر فتح الصندوق بسبب خطأ في الاتصال",
+        );
+      }
+      return;
+    }
+    if (useGolden) {
+      setGoldenCases((current) => current - 1);
+      setGold((current) => current + 5);
+      setCoins((current) => current + 75);
+      setXp((current) => current + 50);
+      xpRef.current += 50;
+      setToast("فتحت صندوقاً ذهبياً: +5 ذهب، +75 عملة، +50 XP");
+    } else {
+      setCases((current) => current - 1);
+      const reward = 20 + Math.floor(Math.random() * 31);
+      setCoins((current) => current + reward);
+      setToast(`فتحت صندوقاً وحصلت على ${reward} عملة`);
+    }
+    recordMissionAction("case", 1);
+  }
+
+  function openFactionChat() {
+    setFactionChatOpen(true);
+    recordMissionAction("chat", 1);
   }
 
   async function work(jobCoins: number, jobPoints: number) {
@@ -1928,8 +2375,8 @@ export default function GameShell() {
         if (typeof data.political_points === "number") {
           setPoliticalPoints(data.political_points);
         }
-        recordMissionProgress("daily-company", 1);
-        recordMissionProgress("weekly-production", jobPoints);
+        recordMissionAction("company", 1);
+        recordMissionAction("production", jobPoints);
         setToast("اكتمل العمل وأُضيفت المكافأة إلى رصيدك");
       } catch (error) {
         setToast(
@@ -1948,8 +2395,8 @@ export default function GameShell() {
     setEntrepreneurship((current) => current - 5);
     setCoins((current) => current + netCoins);
     setPoliticalPoints((current) => current + jobPoints);
-    recordMissionProgress("daily-company", 1);
-    recordMissionProgress("weekly-production", jobPoints);
+    recordMissionAction("company", 1);
+    recordMissionAction("production", jobPoints);
   }
 
   async function vote(lawId: string, choice: PlayerVote) {
@@ -1980,7 +2427,7 @@ export default function GameShell() {
           ),
         );
         setPlayerVotes((current) => ({ ...current, [lawId]: choice }));
-        recordMissionProgress("daily-politics", 1);
+        recordMissionAction("vote", 1);
       } catch (error) {
         setToast(
           error instanceof Error
@@ -2003,18 +2450,20 @@ export default function GameShell() {
       ),
     );
     setPlayerVotes((current) => ({ ...current, [lawId]: choice }));
-    recordMissionProgress("daily-politics", 1);
+    recordMissionAction("vote", 1);
   }
 
   function selectBattleTarget(regionId: string) {
     setTargetRegionId(regionId);
     setActiveBattle(null);
+    battleStateRef.current = { ...initialBattleRounds };
+    setBattleState({ ...initialBattleRounds });
     setEnemyHealth(100);
     setAttacks(0);
     setDamage(0);
   }
 
-  async function startRegionBattle(regionId: string) {
+  async function startRegionBattle(regionId: string, uprising = false) {
     const target = regionsWithControl.find((region) => region.id === regionId);
     if (
       !target ||
@@ -2028,6 +2477,7 @@ export default function GameShell() {
       try {
         const { data, error } = await supabase.rpc("start_region_battle", {
           p_region_id: regionId,
+          p_is_uprising: uprising,
         });
         if (error) {
           setToast(`تعذر بدء المعركة: ${error.message}`);
@@ -2046,12 +2496,22 @@ export default function GameShell() {
           regionId: data.region_id,
           attackerFactionId: data.attacker_faction_id,
         });
-        const goal =
-          typeof data.goal_damage === "number" ? data.goal_damage : 100;
-        const current =
-          typeof data.current_damage === "number" ? data.current_damage : 0;
-        setEnemyHealth(Math.max(0, goal - current));
+        const synced: BattleRoundState = {
+          round: typeof data.round_number === "number" ? data.round_number : 1,
+          attackerPool: typeof data.attacker_pool === "number" ? data.attacker_pool : 0,
+          defenderPool: typeof data.defender_pool === "number" ? data.defender_pool : 0,
+          attackerWins: typeof data.attacker_round_wins === "number" ? data.attacker_round_wins : 0,
+          defenderWins: typeof data.defender_round_wins === "number" ? data.defender_round_wins : 0,
+          defenderDamage: typeof data.defender_damage === "number" ? data.defender_damage : 0,
+          ended: false,
+        };
+        battleStateRef.current = synced;
+        setBattleState(synced);
+        setEnemyHealth(Math.max(0, 300 - synced.attackerPool));
+        setIsUprisingBattle(data.is_uprising === true || uprising);
+        setFighterScores({ attackers: [], defenders: [] });
         setActiveTab("battles");
+        if (uprising) recordMissionAction("uprising", 1);
         setToast(`بدأ الهجوم على ${target.name}`);
       } catch (error) {
         setToast(
@@ -2066,11 +2526,16 @@ export default function GameShell() {
     setTargetRegionId(regionId);
     setActiveBattle({ regionId, attackerFactionId: playerFactionId });
     if (!joinsCurrentBattle) {
-      setEnemyHealth(100);
+      battleStateRef.current = { ...initialBattleRounds };
+      setBattleState({ ...initialBattleRounds });
+      setEnemyHealth(300);
       setAttacks(0);
       setDamage(0);
+      setFighterScores({ attackers: [], defenders: [] });
     }
+    setIsUprisingBattle(false);
     setActiveTab("battles");
+    if (uprising) recordMissionAction("uprising", 1);
     setToast(`بدأ الهجوم على ${target.name}`);
   }
 
@@ -2085,7 +2550,9 @@ export default function GameShell() {
     }
     setTargetRegionId(regionId);
     setActiveBattle({ regionId, attackerFactionId: playerFactionId });
-    setEnemyHealth(100);
+    battleStateRef.current = { ...initialBattleRounds };
+    setBattleState({ ...initialBattleRounds });
+    setEnemyHealth(300);
     setAttacks(0);
     setDamage(0);
     setActiveTab("battles");
@@ -2244,7 +2711,7 @@ export default function GameShell() {
     electionVotesRef.current = nextVotes;
     setElectionVotes(nextVotes);
     setPlayerElectionVote(factionId);
-    if (!playerElectionVote) recordMissionProgress("daily-politics", 1);
+    if (!playerElectionVote) recordMissionAction("vote", 1);
   }
 
   async function claimMission(missionId: MissionId) {
@@ -2258,10 +2725,12 @@ export default function GameShell() {
       now,
       currentLevel,
     );
+    const task = definition ? getMissionVariant(definition, current) : null;
     if (
       !definition ||
+      !task ||
       current.claimed[missionId] ||
-      current.progress[missionId] < definition.target
+      current.progress[missionId] < task.target
     ) {
       missionProgressRef.current = current;
       setMissionState(current);
@@ -2290,22 +2759,14 @@ export default function GameShell() {
         const nextLevel = Math.floor(nextExperience / XP_PER_LEVEL) + 1;
         const next = restoreMissionProgress(current, now, nextLevel);
         next.claimed[missionId] = true;
-        if (definition.period === "daily") {
-          const monthlyMission = missionDefinitions.find(
-            (mission) => mission.id === "monthly-daily-missions",
-          );
-          if (monthlyMission) {
-            next.progress[monthlyMission.id] = Math.min(
-              monthlyMission.target,
-              next.progress[monthlyMission.id] + 1,
-            );
-          }
-        }
         missionProgressRef.current = next;
         setMissionState(next);
         xpRef.current = nextExperience;
         setXp(nextExperience);
         setCoins(data.coins);
+        if (definition.period === "daily") {
+          recordMissionAction("daily-claim", 1);
+        }
         setToast(
           nextLevel > currentLevel
             ? `ارتقيت إلى المستوى Lv.${nextLevel}!`
@@ -2325,22 +2786,14 @@ export default function GameShell() {
     const nextLevel = Math.floor(nextExperience / XP_PER_LEVEL) + 1;
     const next = restoreMissionProgress(current, now, nextLevel);
     next.claimed[missionId] = true;
-    if (definition.period === "daily") {
-      const monthlyMission = missionDefinitions.find(
-        (mission) => mission.id === "monthly-daily-missions",
-      );
-      if (monthlyMission) {
-        next.progress[monthlyMission.id] = Math.min(
-          monthlyMission.target,
-          next.progress[monthlyMission.id] + 1,
-        );
-      }
-    }
     missionProgressRef.current = next;
     setMissionState(next);
     xpRef.current = nextExperience;
     setXp(nextExperience);
     setCoins((currentCoins) => currentCoins + definition.rewardCoins);
+    if (definition.period === "daily") {
+      recordMissionAction("daily-claim", 1);
+    }
     setToast(
       nextLevel > currentLevel
         ? `ارتقيت إلى المستوى Lv.${nextLevel}!`
@@ -2348,8 +2801,134 @@ export default function GameShell() {
     );
   }
 
+  async function claimMissionSet(period: MissionPeriod) {
+    const current = missionProgressRef.current;
+    if (
+      !current ||
+      current.bonusClaimed[period] ||
+      countCompletedMissions(current, period) < missionSetRewards[period].count
+    ) {
+      return;
+    }
+    const reward = missionSetRewards[period];
+    const supabase = getSupabaseClient();
+    if (supabase && playerProfile?.provider === "google") {
+      try {
+        const { data, error } = await supabase.rpc("claim_mission_set_bonus", {
+          p_cadence: period,
+        });
+        if (error) {
+          setToast(`تعذر استلام مكافأة المجموعة: ${error.message}`);
+          return;
+        }
+        if (
+          !isRecord(data) ||
+          typeof data.xp !== "number" ||
+          typeof data.gold !== "number"
+        ) {
+          setToast("استجابة مكافأة المجموعة من الخادم غير مكتملة");
+          return;
+        }
+        const next = restoreMissionProgress(
+          current,
+          Date.now(),
+          Math.floor(data.xp / XP_PER_LEVEL) + 1,
+        );
+        next.bonusClaimed[period] = true;
+        missionProgressRef.current = next;
+        setMissionState(next);
+        xpRef.current = data.xp;
+        setXp(data.xp);
+        setGold(data.gold);
+        if (typeof data.cases === "number") setCases(data.cases);
+        if (typeof data.golden_cases === "number") {
+          setGoldenCases(data.golden_cases);
+        }
+      } catch (error) {
+        setToast(
+          error instanceof Error
+            ? `تعذر استلام مكافأة المجموعة: ${error.message}`
+            : "تعذر استلام مكافأة المجموعة بسبب خطأ في الاتصال",
+        );
+      }
+      return;
+    }
+    const nextXp = xpRef.current + reward.xp;
+    const next = restoreMissionProgress(
+      current,
+      Date.now(),
+      Math.floor(nextXp / XP_PER_LEVEL) + 1,
+    );
+    next.bonusClaimed[period] = true;
+    missionProgressRef.current = next;
+    setMissionState(next);
+    xpRef.current = nextXp;
+    setXp(nextXp);
+    setGold((value) => value + reward.gold);
+    setCases((value) => value + reward.cases);
+    setGoldenCases((value) => value + reward.goldenCases);
+    setToast(`استلمت مكافأة مجموعة المهام ${period === "daily" ? "اليومية" : period === "weekly" ? "الأسبوعية" : "الشهرية"}`);
+  }
+
+  async function rerollMission(missionId: MissionId) {
+    const current = missionProgressRef.current;
+    const definition = missionDefinitions.find(({ id }) => id === missionId);
+    if (!current || !definition) return;
+    const free = current.rerolls[definition.period] === 0;
+    if (!free && gold < 2) {
+      setToast("تحتاج إلى ذهبين لإعادة تدوير مهمة إضافية");
+      return;
+    }
+    const variantCount = definition.variants.length + 1;
+    const variant = ((current.variants[missionId] ?? 0) + 1) % variantCount;
+    const supabase = getSupabaseClient();
+    let remainingGold = gold - (free ? 0 : 2);
+    if (supabase && playerProfile?.provider === "google") {
+      try {
+        const { data, error } = await supabase.rpc("reroll_mission", {
+          p_cadence: definition.period,
+          p_mission_id: missionId,
+          p_variant_index: variant,
+        });
+        if (error) {
+          setToast(`تعذرت إعادة تدوير المهمة: ${error.message}`);
+          return;
+        }
+        if (!isRecord(data) || typeof data.gold !== "number") {
+          setToast("استجابة إعادة تدوير المهمة من الخادم غير مكتملة");
+          return;
+        }
+        remainingGold = data.gold;
+      } catch (error) {
+        setToast(
+          error instanceof Error
+            ? `تعذرت إعادة تدوير المهمة: ${error.message}`
+            : "تعذرت إعادة تدوير المهمة بسبب خطأ في الاتصال",
+        );
+        return;
+      }
+    }
+    const next = {
+      ...current,
+      progress: { ...current.progress, [missionId]: 0 },
+      claimed: { ...current.claimed, [missionId]: false },
+      variants: { ...current.variants, [missionId]: variant },
+      rerolls: {
+        ...current.rerolls,
+        [definition.period]: current.rerolls[definition.period] + 1,
+      },
+    };
+    missionProgressRef.current = next;
+    setMissionState(next);
+    setGold(remainingGold);
+    setToast(free ? "أُعيد تدوير المهمة مجاناً" : "أُعيد تدوير المهمة مقابل ذهبين");
+  }
+
   async function upgradeSkill() {
-    if (coins < 100) return;
+    if (coins < 100) {
+      setToast("تحتاج إلى 100 قطعة نقدية لتطوير المهارة");
+      return;
+    }
     const supabase = getSupabaseClient();
     if (supabase && playerProfile?.provider === "google") {
       try {
@@ -2366,7 +2945,7 @@ export default function GameShell() {
         if (typeof data.attack_skill === "number") {
           setSkillUpgrades(data.attack_skill);
         }
-        recordMissionProgress("monthly-upgrade", 1);
+        recordMissionAction("training", 1);
         setToast("تم تطوير محرك الشركة ومهارة الهجوم");
       } catch (error) {
         setToast(
@@ -2379,7 +2958,7 @@ export default function GameShell() {
     }
     setCoins((current) => current - 100);
     setSkillUpgrades((current) => current + 1);
-    recordMissionProgress("monthly-upgrade", 1);
+    recordMissionAction("training", 1);
     setToast("تم تطوير محرك الشركة ومهارة الهجوم");
   }
 
@@ -2478,6 +3057,11 @@ export default function GameShell() {
         setEntrepreneurship(onlineProfile.entrepreneurship);
       }
       if (typeof onlineProfile.coins === "number") setCoins(onlineProfile.coins);
+      if (typeof onlineProfile.gold === "number") setGold(onlineProfile.gold);
+      if (typeof onlineProfile.cases === "number") setCases(onlineProfile.cases);
+      if (typeof onlineProfile.golden_cases === "number") {
+        setGoldenCases(onlineProfile.golden_cases);
+      }
       if (typeof onlineProfile.political_points === "number") {
         setPoliticalPoints(onlineProfile.political_points);
       }
@@ -2487,6 +3071,23 @@ export default function GameShell() {
       }
       if (typeof onlineProfile.attack_skill === "number") {
         setSkillUpgrades(onlineProfile.attack_skill);
+      }
+      if (typeof onlineProfile.precision === "number") {
+        setPrecision(onlineProfile.precision);
+      }
+      if (typeof onlineProfile.crit_chance === "number") {
+        setCritChance(onlineProfile.crit_chance);
+      }
+      if (typeof onlineProfile.crit_damage === "number") {
+        setCritDamage(onlineProfile.crit_damage);
+      }
+      if (typeof onlineProfile.armor === "number") setArmor(onlineProfile.armor);
+      if (typeof onlineProfile.dodge === "number") setDodge(onlineProfile.dodge);
+      if (typeof onlineProfile.bunker_level === "number") {
+        setBunkerLevel(onlineProfile.bunker_level);
+      }
+      if (typeof onlineProfile.resistance === "number") {
+        setResistanceBar(onlineProfile.resistance);
       }
     }
     setToast(`مرحباً ${savedProfile.username}، أهلاً بك في War Syria`);
@@ -2621,28 +3222,33 @@ export default function GameShell() {
 
   async function launchUprising() {
     const target = regionsWithControl.find(
-      (region) =>
-        region.id === uprisingRegionId &&
-        region.controllerId !== oppositionFactionId,
+      (region) => region.id === uprisingRegionId,
     );
     if (!target || !factionsById.has(oppositionFactionId)) return;
-    const supabase = getSupabaseClient();
-    if (supabase && playerProfile?.provider === "google") {
-      if (oppositionFactionId !== playerFactionId) {
-        setToast("انضم إلى القوات التي تقود الانتفاضة أولاً");
-        return;
-      }
-      await startRegionBattle(target.id);
+    if (
+      playerProfile?.provider === "google" &&
+      target.controllerId !== playerFactionId
+    ) {
+      await startRegionBattle(target.id, true);
       return;
     }
+    const attackerFactionId =
+      playerProfile?.provider === "google"
+        ? playerFactionId
+        : oppositionFactionId;
     setTargetRegionId(target.id);
     setActiveBattle({
       regionId: target.id,
-      attackerFactionId: oppositionFactionId,
+      attackerFactionId,
     });
-    setEnemyHealth(100);
+    battleStateRef.current = { ...initialBattleRounds };
+    setBattleState({ ...initialBattleRounds });
+    setEnemyHealth(300);
     setAttacks(0);
     setDamage(0);
+    setFighterScores({ attackers: [], defenders: [] });
+    setIsUprisingBattle(true);
+    recordMissionAction("uprising", 1);
     setActiveTab("battles");
     setToast(`بدأت الانتفاضة في ${target.name}`);
   }
@@ -2849,6 +3455,11 @@ export default function GameShell() {
           <span>الإنتاج +{productionBonus}%</span>
           <span>الضريبة {taxRate}%</span>
           <span>ضرر المعركة +{damageBonus}%</span>
+          <span>الذهب {gold.toLocaleString("ar")}</span>
+          <span>الصناديق {cases.toLocaleString("ar")}</span>
+          {goldenCases > 0 && (
+            <span>الذهبية {goldenCases.toLocaleString("ar")}</span>
+          )}
         </div>
       </section>
 
@@ -2869,19 +3480,33 @@ export default function GameShell() {
           />
         )}
         {activeTab === "battles" && (
-          <BattlesView
+          <BattleView
             health={health}
             attacks={attacks}
             damage={damage}
+            coins={coins}
             enemyHealth={enemyHealth}
             regions={regionsWithControl}
             targetRegionId={targetRegionId}
             playerFactionId={playerFactionId}
             activeBattle={activeBattle}
             factions={factions}
-            damageBonus={damageBonus}
+            stats={combatStats}
+            battleState={battleState}
+            feedback={battleFeedback}
+            patrioticBonus={patrioticBonus}
+            resistanceBonus={resistanceBonus}
+            bunkerBonus={bunkerBonus}
+            supplyPenalty={supplyPenalty}
+            fighters={fighterScores}
             onSelectTarget={selectBattleTarget}
             onAttack={attack}
+            onDefenderTick={defenderTick}
+            onHeal={healWithFood}
+            onTrain={upgradeSkill}
+            onSupport={supportBunker}
+            onOpenCase={openLootCase}
+            onOpenChat={openFactionChat}
           />
         )}
         {activeTab === "companies" && (
@@ -2936,7 +3561,13 @@ export default function GameShell() {
           />
         )}
         {activeTab === "missions" && (
-          <MissionsView missionState={missionState} onClaim={claimMission} />
+          <MissionsView
+            missionState={missionState}
+            gold={gold}
+            onClaim={claimMission}
+            onClaimSet={claimMissionSet}
+            onReroll={rerollMission}
+          />
         )}
         <footer className="shell-footer">
           <span>War Syria · لعبة استراتيجية جيوسياسية</span>
@@ -2947,6 +3578,47 @@ export default function GameShell() {
         <div className="game-toast" role="status" dir="rtl">
           <Check size={15} aria-hidden="true" />
           {toast}
+        </div>
+      )}
+      {factionChatOpen && (
+        <div className="onboarding-backdrop" role="presentation">
+          <section
+            className="faction-chat-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="faction-chat-title"
+            dir="rtl"
+          >
+            <div className="panel-heading">
+              <div className="panel-title-wrap">
+                <span className="panel-icon">
+                  <Users size={17} aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 id="faction-chat-title" className="panel-title">
+                    دردشة الفصيل
+                  </h2>
+                  <p className="panel-subtitle">
+                    {factionsById.get(playerFactionId)?.name ?? "قواتك"}
+                  </p>
+                </div>
+              </div>
+              <button
+                className="onboarding-close"
+                type="button"
+                onClick={() => setFactionChatOpen(false)}
+                aria-label="إغلاق دردشة الفصيل"
+              >
+                ×
+              </button>
+            </div>
+            <div className="faction-chat-body">
+              <p>قناة التواصل العسكرية للفصيل.</p>
+              <small>
+                تم تسجيل فتح الدردشة كتقدّم للمهمة. المحادثة المباشرة تتطلب إعداد قناة Supabase.
+              </small>
+            </div>
+          </section>
         </div>
       )}
       {storageReady && (!playerProfile || profileDialogOpen) && (

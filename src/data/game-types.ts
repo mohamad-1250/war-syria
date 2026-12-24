@@ -3,4 +3,5 @@ export type MapRegionSummary = {
   name: string;
   centroid: [number, number];
   bounds: [[number, number], [number, number]];
+  neighbors?: string[];
 };

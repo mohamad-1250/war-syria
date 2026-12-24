@@ -287,17 +287,50 @@ insert into public.laws (id, title, description, effect) values
   ('damage', 'تفويض الدفاع الوطني', 'زيادة ضرر الهجوم في المعارك بنسبة 20٪.', 'damage')
 on conflict (id) do nothing;
 
-insert into public.missions (id, cadence, target, reward_xp, reward_coins) values
-  ('daily-battles', 'daily', 3, 40, 35),
-  ('daily-company', 'daily', 1, 30, 25),
-  ('daily-politics', 'daily', 1, 25, 20),
-  ('weekly-damage', 'weekly', 1500, 150, 120),
-  ('weekly-production', 'weekly', 150, 120, 100),
-  ('weekly-capture', 'weekly', 1, 200, 150),
-  ('monthly-level-five', 'monthly', 5, 400, 300),
-  ('monthly-daily-missions', 'monthly', 5, 350, 250),
-  ('monthly-upgrade', 'monthly', 1, 250, 200)
-on conflict (id) do update set cadence = excluded.cadence, target = excluded.target, reward_xp = excluded.reward_xp, reward_coins = excluded.reward_coins;
+insert into public.missions (
+  id, cadence, target, reward_xp, reward_coins, action_key,
+  variant_1_action, variant_1_target, variant_2_action, variant_2_target
+) values
+  ('daily-battles', 'daily', 3, 10, 10, 'battle_hit', 'battle_hit', 5, 'battle_damage', 100),
+  ('daily-company', 'daily', 1, 10, 10, 'company', 'bunker', 1, 'production', 20),
+  ('daily-politics', 'daily', 1, 10, 10, 'vote', 'vote', 2, 'chat', 1),
+  ('daily-damage', 'daily', 250, 10, 10, 'battle_damage', 'battle_damage', 400, 'battle_hit', 8),
+  ('daily-ammo', 'daily', 3, 10, 10, 'ammo', 'ammo', 5, 'round_win', 1),
+  ('daily-heal', 'daily', 1, 10, 10, 'heal', 'heal', 2, 'case', 1),
+  ('daily-case', 'daily', 1, 10, 10, 'case', 'case', 2, 'login', 1),
+  ('daily-login', 'daily', 1, 10, 10, 'login', 'chat', 1, 'company', 1),
+  ('daily-chat', 'daily', 1, 10, 10, 'chat', 'vote', 1, 'bunker', 1),
+  ('daily-bunker', 'daily', 1, 10, 10, 'bunker', 'bunker', 2, 'ammo', 4),
+  ('weekly-damage', 'weekly', 1500, 50, 25, 'battle_damage', 'battle_damage', 2500, 'battle_hit', 35),
+  ('weekly-production', 'weekly', 150, 50, 25, 'production', 'production', 250, 'company', 10),
+  ('weekly-capture', 'weekly', 1, 50, 25, 'capture', 'capture', 2, 'round_win', 3),
+  ('weekly-uprising', 'weekly', 2, 50, 25, 'uprising', 'uprising', 4, 'bunker', 5),
+  ('weekly-rounds', 'weekly', 3, 50, 25, 'round_win', 'round_win', 6, 'battle_hit', 25),
+  ('weekly-ammo', 'weekly', 15, 50, 25, 'ammo', 'ammo', 25, 'battle_damage', 1000),
+  ('weekly-training', 'weekly', 3, 50, 25, 'training', 'training', 5, 'vote', 5),
+  ('weekly-heal', 'weekly', 5, 50, 25, 'heal', 'heal', 8, 'case', 5),
+  ('weekly-vote', 'weekly', 5, 50, 25, 'vote', 'vote', 8, 'chat', 5),
+  ('weekly-bunker', 'weekly', 3, 50, 25, 'bunker', 'bunker', 6, 'uprising', 3),
+  ('monthly-level-five', 'monthly', 5, 100, 50, 'level', 'level', 8, 'daily_claim', 10),
+  ('monthly-daily-missions', 'monthly', 5, 100, 50, 'daily_claim', 'daily_claim', 10, 'vote', 20),
+  ('monthly-upgrade', 'monthly', 1, 100, 50, 'training', 'training', 3, 'production', 1000),
+  ('monthly-uprising', 'monthly', 10, 100, 50, 'uprising', 'uprising', 15, 'capture', 5),
+  ('monthly-rounds', 'monthly', 15, 100, 50, 'round_win', 'round_win', 25, 'battle_damage', 10000),
+  ('monthly-ammo', 'monthly', 50, 100, 50, 'ammo', 'ammo', 75, 'battle_hit', 100),
+  ('monthly-cases', 'monthly', 10, 100, 50, 'case', 'case', 20, 'heal', 20),
+  ('monthly-chat', 'monthly', 10, 100, 50, 'chat', 'chat', 20, 'vote', 20),
+  ('monthly-bunker', 'monthly', 10, 100, 50, 'bunker', 'bunker', 20, 'production', 1000),
+  ('monthly-company', 'monthly', 30, 100, 50, 'company', 'company', 50, 'bunker', 15)
+on conflict (id) do update set
+  cadence = excluded.cadence,
+  target = excluded.target,
+  reward_xp = excluded.reward_xp,
+  reward_coins = excluded.reward_coins,
+  action_key = excluded.action_key,
+  variant_1_action = excluded.variant_1_action,
+  variant_1_target = excluded.variant_1_target,
+  variant_2_action = excluded.variant_2_action,
+  variant_2_target = excluded.variant_2_target;
 
 insert into public.election_rounds (cycle_duration_months, starts_at, ends_at, status)
 select 4, now(), now() + interval '4 months', 'open'

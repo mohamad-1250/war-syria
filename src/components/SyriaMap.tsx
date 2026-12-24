@@ -689,12 +689,14 @@ export default function SyriaMap({
         const data: unknown = await response.json();
         const parsedRegions = parseAdm3Regions(data);
         setRegions(parsedRegions);
+        const adjacency = adjacencyFromEdges(indexRegionEdges(parsedRegions));
         onRegionsLoaded(
           parsedRegions.map(({ id, name, bounds, centroid }) => ({
             id,
             name,
             bounds,
             centroid,
+            neighbors: [...(adjacency.get(id) ?? [])],
           })),
         );
       } catch (error) {

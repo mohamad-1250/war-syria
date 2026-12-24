@@ -1,31 +1,40 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Coins, Gift, LockKeyhole, Star } from "lucide-react";
+import { Check, Coins, Gift, LockKeyhole, RefreshCw, Star } from "lucide-react";
 import {
+  countCompletedMissions,
+  getMissionVariant,
   missionDefinitions,
+  missionSetRewards,
+  periodLabels,
   type MissionId,
   type MissionPeriod,
   type MissionProgressState,
 } from "../data/missions";
 
-const periodLabels: Record<MissionPeriod, string> = {
-  daily: "يومية",
-  weekly: "أسبوعية",
-  monthly: "شهرية",
-};
-
 export default function MissionsView({
   missionState,
+  gold,
   onClaim,
+  onClaimSet,
+  onReroll,
 }: {
   missionState: MissionProgressState | null;
+  gold: number;
   onClaim: (missionId: MissionId) => void;
+  onClaimSet: (period: MissionPeriod) => void;
+  onReroll: (missionId: MissionId) => void;
 }) {
   const [activePeriod, setActivePeriod] = useState<MissionPeriod>("daily");
   const missions = missionDefinitions.filter(
     (mission) => mission.period === activePeriod,
   );
+  const setReward = missionSetRewards[activePeriod];
+  const completedCount = countCompletedMissions(missionState, activePeriod);
+  const setClaimed = missionState?.bonusClaimed[activePeriod] ?? false;
+  const setReady = completedCount >= setReward.count;
+  const rerollsUsed = missionState?.rerolls[activePeriod] ?? 0;
 
   return (
     <>
@@ -35,11 +44,15 @@ export default function MissionsView({
             <span className="eyebrow-dot" />
             التقدم والجوائز
           </p>
-          <h1 className="page-title">المهام</h1>
+          <h1 className="page-title">المهام والتقدّم</h1>
           <p className="page-description">
-            أكمل الأهداف اليومية والأسبوعية والشهرية لتحصل على الخبرة والعملات.
+            أكمل الأهداف واستلم مكافآتك يدوياً قبل انتهاء كل فترة.
           </p>
         </div>
+        <span className="date-chip">
+          <Coins size={14} aria-hidden="true" />
+          الذهب {gold.toLocaleString("ar")}
+        </span>
       </div>
       <section className="panel missions-panel">
         <div className="missions-period-tabs" role="tablist" aria-label="فترات المهام">
@@ -56,12 +69,20 @@ export default function MissionsView({
             </button>
           ))}
         </div>
+        <div className="missions-board-summary">
+          <span>المكتمل {completedCount.toLocaleString("ar")} / 10</span>
+          <span>
+            إعادة التدوير المجانية{" "}
+            {rerollsUsed === 0 ? "متاحة" : "مستخدمة"} · التالية 2 ذهب
+          </span>
+        </div>
         <div className="mission-list">
           {missions.map((mission) => {
+            const task = getMissionVariant(mission, missionState);
             const progress = missionState?.progress[mission.id] ?? 0;
             const claimed = missionState?.claimed[mission.id] ?? false;
-            const complete = progress >= mission.target;
-            const percent = Math.min(100, (progress / mission.target) * 100);
+            const complete = progress >= task.target;
+            const percent = Math.min(100, (progress / task.target) * 100);
             return (
               <article className="mission-card" key={mission.id}>
                 <div className="mission-card-top">
@@ -69,7 +90,7 @@ export default function MissionsView({
                     <span className="mission-period-label">
                       {periodLabels[mission.period]}
                     </span>
-                    <h2>{mission.title}</h2>
+                    <h2>{task.title}</h2>
                   </div>
                   <span className={`mission-state${claimed ? " claimed" : complete ? " complete" : ""}`}>
                     {claimed ? (
@@ -93,17 +114,17 @@ export default function MissionsView({
                 <div className="mission-progress-copy">
                   <span>التقدم</span>
                   <span>
-                    {progress.toLocaleString("ar")} /{" "}
-                    {mission.target.toLocaleString("ar")}
+                    {Math.min(progress, task.target).toLocaleString("ar")} /{" "}
+                    {task.target.toLocaleString("ar")}
                   </span>
                 </div>
                 <div
                   className="mission-progress-track"
                   role="progressbar"
-                  aria-label={`التقدم في مهمة ${mission.title}`}
+                  aria-label={`التقدم في مهمة ${task.title}`}
                   aria-valuemin={0}
-                  aria-valuemax={mission.target}
-                  aria-valuenow={Math.min(progress, mission.target)}
+                  aria-valuemax={task.target}
+                  aria-valuenow={Math.min(progress, task.target)}
                 >
                   <span style={{ width: `${percent}%` }} />
                 </div>
@@ -118,19 +139,51 @@ export default function MissionsView({
                       +{mission.rewardCoins.toLocaleString("ar")}
                     </span>
                   </div>
-                  <button
-                    className="mission-claim-button"
-                    type="button"
-                    disabled={!complete || claimed}
-                    onClick={() => onClaim(mission.id)}
-                  >
-                    {claimed ? "تم الاستلام" : "استلام المكافأة"}
-                  </button>
+                  <div className="mission-actions">
+                    <button
+                      className="mission-reroll-button"
+                      type="button"
+                      onClick={() => onReroll(mission.id)}
+                      aria-label={`إعادة تدوير مهمة ${task.title}`}
+                      title={rerollsUsed === 0 ? "إعادة مجانية" : "التكلفة: 2 ذهب"}
+                    >
+                      <RefreshCw size={13} aria-hidden="true" />
+                      {rerollsUsed === 0 ? "مجاني" : "2 ذهب"}
+                    </button>
+                    <button
+                      className="mission-claim-button"
+                      type="button"
+                      disabled={!complete || claimed}
+                      onClick={() => onClaim(mission.id)}
+                    >
+                      {claimed ? "تم الاستلام" : "استلام"}
+                    </button>
+                  </div>
                 </div>
               </article>
             );
           })}
         </div>
+        <section className={`mission-set-bonus${setReady && !setClaimed ? " ready" : ""}`}>
+          <div>
+            <span className="mission-period-label">مكافأة المجموعة</span>
+            <h2>أكمل {setReward.count} من 10 مهام {periodLabels[activePeriod]}</h2>
+            <p>
+              +{setReward.xp.toLocaleString("ar")} XP · +{setReward.gold} ذهب
+              {setReward.cases > 0 && ` · +${setReward.cases} صندوق`}
+              {setReward.goldenCases > 0 &&
+                ` · +${setReward.goldenCases} صندوق ذهبي`}
+            </p>
+          </div>
+          <button
+            className="mission-claim-button"
+            type="button"
+            disabled={!setReady || setClaimed}
+            onClick={() => onClaimSet(activePeriod)}
+          >
+            {setClaimed ? "تم الاستلام" : "استلام"}
+          </button>
+        </section>
       </section>
     </>
   );
